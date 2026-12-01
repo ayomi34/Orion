@@ -1,9 +1,12 @@
-"""AI provider abstraction layer with async streaming support."""
+"""AI provider abstraction layer — synchronous generator streaming (stdlib only).
+
+No asyncio: `http.client` streaming is inherently blocking, and the UI layer
+already runs every provider call off the main thread (see StreamWorker in
+ui/chat_window.py), so a plain generator is simpler and dependency-free.
+"""
 
 from __future__ import annotations
-import asyncio
-from typing import AsyncIterator, List, Dict, Any, Optional
-from utils.credentials import get_api_key
+from typing import Dict, Iterator, List
 from core.config import Config
 
 
@@ -23,22 +26,11 @@ class AIProvider:
         self.model = model
         self.config = Config()
 
-    async def stream_chat(
-        self,
-        messages: List[AIMessage],
-        system_prompt: str = "",
-    ) -> AsyncIterator[str]:
+    def stream_chat(self, messages: List[AIMessage], system_prompt: str = "") -> Iterator[str]:
         raise NotImplementedError
 
-    async def chat(
-        self,
-        messages: List[AIMessage],
-        system_prompt: str = "",
-    ) -> str:
-        chunks = []
-        async for chunk in self.stream_chat(messages, system_prompt):
-            chunks.append(chunk)
-        return "".join(chunks)
+    def chat(self, messages: List[AIMessage], system_prompt: str = "") -> str:
+        return "".join(self.stream_chat(messages, system_prompt))
 
     @staticmethod
     def get_system_prompt() -> str:

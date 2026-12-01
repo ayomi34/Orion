@@ -1,7 +1,6 @@
 """Expanded chat window — dashboard home + chat view matching the design screenshot."""
 
 from __future__ import annotations
-import asyncio
 import math
 from pathlib import Path
 from typing import Optional, List
@@ -168,7 +167,7 @@ class RobotWidget(QWidget):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Async AI stream worker (unchanged)
+# AI stream worker — plain blocking generator, run on a QThread (no asyncio)
 # ─────────────────────────────────────────────────────────────────────────────
 class StreamWorker(QObject):
     chunk_received = Signal(str)
@@ -185,20 +184,16 @@ class StreamWorker(QObject):
         self._cancelled = True
 
     def run(self):
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
         try:
-            full = loop.run_until_complete(self._stream())
+            full = self._stream()
             self.finished.emit(full)
         except Exception as e:
             self.error.emit(str(e))
-        finally:
-            loop.close()
 
-    async def _stream(self) -> str:
+    def _stream(self) -> str:
         provider = build_provider()
         full_response = ""
-        async for chunk in provider.stream_chat(self._messages, self._system_prompt):
+        for chunk in provider.stream_chat(self._messages, self._system_prompt):
             if self._cancelled:
                 break
             full_response += chunk

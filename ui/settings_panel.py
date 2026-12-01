@@ -423,7 +423,8 @@ class SettingsPanel(QWidget):
             self._api_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
 
     def _test_connection(self):
-        import asyncio, threading
+        import threading
+        from PySide6.QtCore import QTimer
         cfg = Config()
         provider = self._provider_combo.currentText()
         model = self._model_combo.currentText()
@@ -438,25 +439,23 @@ class SettingsPanel(QWidget):
         # Save temporarily and test
         save_api_key(provider, api_key)
 
+        def _apply(text: str, color: str):
+            self._test_result.setText(text)
+            self._test_result.setStyleSheet(f"color: {color};")
+
         def _run():
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
             try:
                 from ai.provider import build_provider as _bp, AIMessage as _AIM
                 from core.config import Config as _C
                 _C().set("ai_provider", provider)
                 _C().set("ai_model", model)
                 prov = _bp()
-                result = loop.run_until_complete(
-                    prov.chat([_AIM("user", "Say OK")], system_prompt="Reply with just 'OK'.")
-                )
-                self._test_result.setText(f"✓ Connected: {result[:60]}")
-                self._test_result.setStyleSheet("color: #00C896;")
+                # stream_chat is a plain blocking generator — fine off the UI thread.
+                result = prov.chat([_AIM("user", "Say OK")], system_prompt="Reply with just 'OK'.")
+                text, color = f"✓ Connected: {result[:60]}", "#00C896"
             except Exception as e:
-                self._test_result.setText(f"✗ {str(e)[:80]}")
-                self._test_result.setStyleSheet("color: red;")
-            finally:
-                loop.close()
+                text, color = f"✗ {str(e)[:80]}", "red"
+            QTimer.singleShot(0, lambda: _apply(text, color))
 
         threading.Thread(target=_run, daemon=True).start()
 

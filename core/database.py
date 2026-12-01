@@ -1,119 +1,148 @@
-"""SQLite database models and operations via SQLAlchemy."""
+"""SQLite database operations — stdlib sqlite3 only (no SQLAlchemy)."""
 
 from __future__ import annotations
 import datetime
+import sqlite3
 from typing import List, Optional
-from sqlalchemy import (
-    create_engine, Column, Integer, String, Text,
-    DateTime, Boolean, ForeignKey, func
-)
-from sqlalchemy.orm import DeclarativeBase, relationship, Session, sessionmaker
 from core.config import DB_PATH
 
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS conversations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT DEFAULT 'New Conversation',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 
-class Base(DeclarativeBase):
-    pass
+CREATE TABLE IF NOT EXISTS messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    has_attachment INTEGER DEFAULT 0,
+    attachment_name TEXT
+);
 
+CREATE TABLE IF NOT EXISTS preferences (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    key TEXT UNIQUE NOT NULL,
+    value TEXT,
+    updated_at TEXT NOT NULL
+);
 
-class Conversation(Base):
-    __tablename__ = "conversations"
-    id = Column(Integer, primary_key=True)
-    title = Column(String(200), default="New Conversation")
-    created_at = Column(DateTime, default=datetime.datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
-    messages = relationship("Message", back_populates="conversation", cascade="all, delete-orphan", order_by="Message.id")
-
-
-class Message(Base):
-    __tablename__ = "messages"
-    id = Column(Integer, primary_key=True)
-    conversation_id = Column(Integer, ForeignKey("conversations.id", ondelete="CASCADE"))
-    role = Column(String(20))  # user / assistant / system
-    content = Column(Text)
-    created_at = Column(DateTime, default=datetime.datetime.utcnow)
-    has_attachment = Column(Boolean, default=False)
-    attachment_name = Column(String(300), nullable=True)
-    conversation = relationship("Conversation", back_populates="messages")
-
-
-class Preference(Base):
-    __tablename__ = "preferences"
-    id = Column(Integer, primary_key=True)
-    key = Column(String(100), unique=True)
-    value = Column(Text)
-    updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
+CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id);
+"""
 
 
-_engine = None
-_Session = None
+def _now_iso() -> str:
+    return datetime.datetime.utcnow().isoformat(sep=" ", timespec="seconds")
 
 
-def get_engine():
-    global _engine
-    if _engine is None:
-        _engine = create_engine(f"sqlite:///{DB_PATH}", echo=False)
-        Base.metadata.create_all(_engine)
-    return _engine
+def _parse_dt(value: Optional[str]) -> Optional[datetime.datetime]:
+    if not value:
+        return None
+    try:
+        return datetime.datetime.fromisoformat(value)
+    except ValueError:
+        return None
 
 
-def get_session() -> Session:
-    global _Session
-    if _Session is None:
-        _Session = sessionmaker(bind=get_engine())
-    return _Session()
+def _connect() -> sqlite3.Connection:
+    conn = sqlite3.connect(str(DB_PATH))
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _init_db():
+    conn = _connect()
+    try:
+        conn.executescript(_SCHEMA)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+class Conversation:
+    """Lightweight record returned by DB.new_conversation()."""
+
+    def __init__(self, id: int, title: str, created_at: datetime.datetime, updated_at: datetime.datetime):
+        self.id = id
+        self.title = title
+        self.created_at = created_at
+        self.updated_at = updated_at
 
 
 class DB:
-    """High-level database operations."""
+    """High-level database operations (stdlib sqlite3)."""
 
     @staticmethod
     def new_conversation(title: str = "New Conversation") -> Conversation:
-        with get_session() as s:
-            conv = Conversation(title=title)
-            s.add(conv)
-            s.commit()
-            s.refresh(conv)
-            return conv
+        now = _now_iso()
+        conn = _connect()
+        try:
+            cur = conn.execute(
+                "INSERT INTO conversations (title, created_at, updated_at) VALUES (?, ?, ?)",
+                (title, now, now),
+            )
+            conn.commit()
+            dt = _parse_dt(now)
+            return Conversation(cur.lastrowid, title, dt, dt)
+        finally:
+            conn.close()
 
     @staticmethod
     def list_conversations() -> List[dict]:
-        with get_session() as s:
-            rows = (
-                s.query(Conversation)
-                .order_by(Conversation.updated_at.desc())
-                .all()
-            )
+        conn = _connect()
+        try:
+            rows = conn.execute(
+                """
+                SELECT c.id, c.title, c.created_at, c.updated_at,
+                       (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id) AS message_count
+                FROM conversations c
+                ORDER BY c.updated_at DESC
+                """
+            ).fetchall()
             return [
                 {
-                    "id": r.id,
-                    "title": r.title,
-                    "created_at": r.created_at,
-                    "updated_at": r.updated_at,
-                    "message_count": len(r.messages),
+                    "id": r["id"],
+                    "title": r["title"],
+                    "created_at": _parse_dt(r["created_at"]),
+                    "updated_at": _parse_dt(r["updated_at"]),
+                    "message_count": r["message_count"],
                 }
                 for r in rows
             ]
+        finally:
+            conn.close()
 
     @staticmethod
     def get_messages(conversation_id: int) -> List[dict]:
-        with get_session() as s:
-            msgs = (
-                s.query(Message)
-                .filter(Message.conversation_id == conversation_id)
-                .order_by(Message.id)
-                .all()
-            )
+        conn = _connect()
+        try:
+            rows = conn.execute(
+                """
+                SELECT id, role, content, created_at, has_attachment, attachment_name
+                FROM messages
+                WHERE conversation_id = ?
+                ORDER BY id
+                """,
+                (conversation_id,),
+            ).fetchall()
             return [
                 {
-                    "id": m.id,
-                    "role": m.role,
-                    "content": m.content,
-                    "created_at": m.created_at,
-                    "has_attachment": m.has_attachment,
-                    "attachment_name": m.attachment_name,
+                    "id": r["id"],
+                    "role": r["role"],
+                    "content": r["content"],
+                    "created_at": _parse_dt(r["created_at"]),
+                    "has_attachment": bool(r["has_attachment"]),
+                    "attachment_name": r["attachment_name"],
                 }
-                for m in msgs
+                for r in rows
             ]
+        finally:
+            conn.close()
 
     @staticmethod
     def add_message(
@@ -122,49 +151,67 @@ class DB:
         content: str,
         attachment_name: Optional[str] = None,
     ) -> int:
-        with get_session() as s:
-            msg = Message(
-                conversation_id=conversation_id,
-                role=role,
-                content=content,
-                has_attachment=attachment_name is not None,
-                attachment_name=attachment_name,
+        now = _now_iso()
+        conn = _connect()
+        try:
+            cur = conn.execute(
+                """
+                INSERT INTO messages (conversation_id, role, content, created_at, has_attachment, attachment_name)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (conversation_id, role, content, now, 1 if attachment_name else 0, attachment_name),
             )
-            s.add(msg)
-            # touch updated_at on conversation
-            s.query(Conversation).filter(
-                Conversation.id == conversation_id
-            ).update({"updated_at": datetime.datetime.utcnow()})
-            s.commit()
-            return msg.id
+            conn.execute(
+                "UPDATE conversations SET updated_at = ? WHERE id = ?",
+                (now, conversation_id),
+            )
+            conn.commit()
+            return cur.lastrowid
+        finally:
+            conn.close()
 
     @staticmethod
     def rename_conversation(conversation_id: int, title: str):
-        with get_session() as s:
-            s.query(Conversation).filter(Conversation.id == conversation_id).update({"title": title})
-            s.commit()
+        conn = _connect()
+        try:
+            conn.execute("UPDATE conversations SET title = ? WHERE id = ?", (title, conversation_id))
+            conn.commit()
+        finally:
+            conn.close()
 
     @staticmethod
     def delete_conversation(conversation_id: int):
-        with get_session() as s:
-            s.query(Conversation).filter(Conversation.id == conversation_id).delete()
-            s.commit()
+        conn = _connect()
+        try:
+            conn.execute("DELETE FROM conversations WHERE id = ?", (conversation_id,))
+            conn.commit()
+        finally:
+            conn.close()
 
     @staticmethod
     def search_conversations(query: str) -> List[dict]:
-        with get_session() as s:
-            q = f"%{query}%"
-            ids = (
-                s.query(Message.conversation_id)
-                .filter(Message.content.ilike(q))
-                .distinct()
-                .subquery()
-            )
-            rows = s.query(Conversation).filter(Conversation.id.in_(ids)).all()
-            return [{"id": r.id, "title": r.title, "updated_at": r.updated_at} for r in rows]
+        conn = _connect()
+        try:
+            like = f"%{query}%"
+            rows = conn.execute(
+                """
+                SELECT DISTINCT c.id, c.title, c.updated_at
+                FROM conversations c
+                JOIN messages m ON m.conversation_id = c.id
+                WHERE m.content LIKE ? COLLATE NOCASE
+                ORDER BY c.updated_at DESC
+                """,
+                (like,),
+            ).fetchall()
+            return [
+                {"id": r["id"], "title": r["title"], "updated_at": _parse_dt(r["updated_at"])}
+                for r in rows
+            ]
+        finally:
+            conn.close()
 
     @staticmethod
-    def auto_title(conversation_id: int, first_user_message: str):
+    def auto_title(conversation_id: int, first_user_message: str) -> str:
         """Generate a short title from the first user message."""
         title = first_user_message[:60].strip().rstrip(".?!")
         if len(first_user_message) > 60:
@@ -174,4 +221,4 @@ class DB:
 
 
 # Initialise DB on import
-get_engine()
+_init_db()
