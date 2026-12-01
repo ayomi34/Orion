@@ -14,7 +14,7 @@ class GeminiProvider(AIProvider):
     def stream_chat(self, messages: List[AIMessage], system_prompt: str = "") -> Iterator[str]:
         api_key = get_api_key("gemini")
         if not api_key:
-            yield "[Error] No Gemini API key configured. Please add it in Settings."
+            yield "[Error] No Gemini API key configured. Add one with: /key gemini"
             return
 
         system = system_prompt or self.get_system_prompt()

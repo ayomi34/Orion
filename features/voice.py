@@ -132,13 +132,15 @@ def record_wav(max_seconds: float = 30.0, sample_rate: int = 16000,
 
 # ── Speech-to-text via OpenAI Whisper (plain HTTPS multipart) ────────────────
 
-def _transcribe_with_openai(wav_bytes: bytes) -> str:
+def transcribe_audio(wav_bytes: bytes) -> str:
+    """Send WAV audio to OpenAI's Whisper endpoint and return the transcript.
+    Public API — also used internally by VoiceManager."""
     from utils.credentials import get_api_key
     api_key = get_api_key("openai")
     if not api_key:
         raise RuntimeError(
             "Voice input requires an OpenAI API key (used only for transcription). "
-            "Add one in Settings → AI Provider."
+            "Add one with: /key openai"
         )
 
     boundary = f"----OrionBoundary{uuid.uuid4().hex}"
@@ -218,7 +220,7 @@ class VoiceManager:
                 if not wav_bytes:
                     on_error("Microphone recording failed (no mic, or Windows audio API unavailable).")
                     return
-                text = _transcribe_with_openai(wav_bytes)
+                text = transcribe_audio(wav_bytes)
                 if not text:
                     on_error("Could not understand audio. Please speak clearly.")
                     return

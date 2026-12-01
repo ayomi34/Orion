@@ -14,7 +14,7 @@ class OpenRouterProvider(AIProvider):
     def stream_chat(self, messages: List[AIMessage], system_prompt: str = "") -> Iterator[str]:
         api_key = get_api_key("openrouter")
         if not api_key:
-            yield "[Error] No OpenRouter API key configured. Please add it in Settings."
+            yield "[Error] No OpenRouter API key configured. Add one with: /key openrouter"
             return
 
         system = system_prompt or self.get_system_prompt()

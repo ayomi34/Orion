@@ -1,8 +1,9 @@
-# Orion — pure-Python build.
+# Orion has zero third-party dependencies.
 #
-# PySide6 is the only third-party dependency: it is the GUI toolkit itself
-# (there is no stdlib equivalent for a modern desktop UI). Everything else —
-# AI provider calls, secure key storage, document parsing, screenshots,
-# voice I/O, the database, and global hotkeys — is implemented with the
-# Python standard library plus direct Windows API calls via `ctypes`.
-PySide6>=6.6.0
+# It is a pure standard-library application: the terminal UI, AI provider
+# calls, database, secure key storage, document parsing, screenshots, and
+# voice I/O are all implemented with Python's stdlib plus direct Windows
+# API calls via `ctypes` (no GUI toolkit, no libGL, nothing to install).
+#
+# Just run:
+#   python main.py

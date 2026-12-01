@@ -14,7 +14,7 @@ class OpenAIProvider(AIProvider):
     def stream_chat(self, messages: List[AIMessage], system_prompt: str = "") -> Iterator[str]:
         api_key = get_api_key("openai")
         if not api_key:
-            yield "[Error] No OpenAI API key configured. Please add it in Settings."
+            yield "[Error] No OpenAI API key configured. Add one with: /key openai"
             return
 
         system = system_prompt or self.get_system_prompt()
